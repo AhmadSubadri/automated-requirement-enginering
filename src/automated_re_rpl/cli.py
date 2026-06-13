@@ -10,7 +10,12 @@ from .data import audit_overlap, ensure_nltk_resources, load_requirements
 from .experiment import run_experiment
 
 
-PROTOCOLS = ("paper_external", "external_no_overlap", "grouped_holdout")
+PROTOCOLS = (
+    "source_notebook_external",
+    "paper_external",
+    "external_no_overlap",
+    "grouped_holdout",
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -82,4 +87,3 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-

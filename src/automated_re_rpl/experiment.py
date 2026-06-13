@@ -6,7 +6,7 @@ from pathlib import Path
 
 import joblib
 import pandas as pd
-from sklearn.model_selection import GroupShuffleSplit
+from sklearn.model_selection import GroupShuffleSplit, train_test_split
 
 from .config import ExperimentConfig
 from .data import load_requirements, normalize_text, preprocess_requirements
@@ -33,6 +33,20 @@ def grouped_train_test_split(
         token_data.iloc[train_indices].reset_index(drop=True),
         token_data.iloc[test_indices].reset_index(drop=True),
     )
+
+
+def source_notebook_train_split(
+    token_data: pd.DataFrame,
+    *,
+    random_state: int,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Reproduce the repository notebook's token-level 95:5 split."""
+    train_data, validation_data = train_test_split(
+        token_data,
+        test_size=0.05,
+        random_state=random_state,
+    )
+    return train_data.reset_index(drop=True), validation_data.reset_index(drop=True)
 
 
 def remove_external_overlap(
@@ -99,6 +113,16 @@ def run_experiment(
         test_data = preprocess_requirements(
             external, remove_stopwords=config.remove_stopwords
         )
+    elif protocol == "source_notebook_external":
+        all_data = preprocess_requirements(
+            raw_train, remove_stopwords=config.remove_stopwords
+        )
+        train_data, _ = source_notebook_train_split(
+            all_data, random_state=config.random_state
+        )
+        test_data = preprocess_requirements(
+            external, remove_stopwords=config.remove_stopwords
+        )
     elif protocol == "external_no_overlap":
         train_requirements = remove_external_overlap(raw_train, external)
         train_data = preprocess_requirements(
@@ -130,6 +154,7 @@ def run_experiment(
         predictions,
         model_name=model_name,
         protocol=protocol,
+        zero_division=1 if protocol == "source_notebook_external" else 0,
     )
 
     output_dir = config.results_dir / protocol / model_name
@@ -173,4 +198,3 @@ def run_experiment(
         "predictions": predictions_path,
         "metadata": metadata_path,
     }
-

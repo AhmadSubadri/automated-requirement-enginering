@@ -5,19 +5,21 @@ import pandas as pd
 from sklearn.metrics import accuracy_score, precision_recall_fscore_support
 
 
-def classification_metrics(y_true: pd.Series, y_pred: np.ndarray) -> dict[str, float]:
+def classification_metrics(
+    y_true: pd.Series, y_pred: np.ndarray, *, zero_division: int = 0
+) -> dict[str, float]:
     precision_macro, recall_macro, f1_macro, _ = precision_recall_fscore_support(
         y_true,
         y_pred,
         average="macro",
-        zero_division=0,
+        zero_division=zero_division,
     )
     precision_weighted, recall_weighted, f1_weighted, _ = (
         precision_recall_fscore_support(
             y_true,
             y_pred,
             average="weighted",
-            zero_division=0,
+            zero_division=zero_division,
         )
     )
 
@@ -28,7 +30,7 @@ def classification_metrics(y_true: pd.Series, y_pred: np.ndarray) -> dict[str, f
                 y_true.to_numpy()[semantic_mask],
                 np.asarray(y_pred)[semantic_mask],
                 average="macro",
-                zero_division=0,
+                zero_division=zero_division,
             )
         )
     else:
@@ -54,6 +56,7 @@ def evaluate_predictions(
     *,
     model_name: str,
     protocol: str,
+    zero_division: int = 0,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     aggregate_rows: list[dict[str, object]] = []
     per_problem_rows: list[dict[str, object]] = []
@@ -64,7 +67,9 @@ def evaluate_predictions(
                 "model": model_name,
                 "protocol": protocol,
                 "target": target,
-                **classification_metrics(truth[target], predictions[target]),
+                **classification_metrics(
+                    truth[target], predictions[target], zero_division=zero_division
+                ),
             }
         )
 
@@ -78,9 +83,9 @@ def evaluate_predictions(
                     **classification_metrics(
                         truth.loc[indices, target],
                         predictions.loc[indices, target].to_numpy(),
+                        zero_division=zero_division,
                     ),
                 }
             )
 
     return pd.DataFrame(aggregate_rows), pd.DataFrame(per_problem_rows)
-

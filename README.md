@@ -29,6 +29,10 @@ Target diprediksi berurutan: `Tag`, `Class_Related`, lalu `Class_R`.
 3. Jalankan semua sel dari atas ke bawah.
 4. Buka [02_distilbert_colab.ipynb](notebooks/02_distilbert_colab.ipynb)
    dan aktifkan GPU hanya untuk eksperimen tambahan DistilBERT.
+5. Untuk perbandingan yang mengikuti kode repository sumber secara ketat, jalankan
+   [03_source_notebook_replication_colab.ipynb](notebooks/03_source_notebook_replication_colab.ipynb).
+6. Untuk eksperimen feature engineering dan hyperparameter tuning per model,
+   jalankan [04_optimized_models_colab.ipynb](notebooks/04_optimized_models_colab.ipynb).
 
 Hasil disimpan di `results/<protocol>/<model>/` dan dapat diunduh sebagai ZIP dari
 sel terakhir notebook klasik.
@@ -38,9 +42,14 @@ sel terakhir notebook klasik.
 - `paper_external`: replikasi comparative evaluation paper. Sebelas dari 12 data
   test identik dengan data training, sehingga hasil ini tidak boleh dianggap
   sebagai bukti generalisasi.
+- `source_notebook_external`: mengikuti implementasi notebook sumber dengan split
+  token 95:5 dan evaluasi per requirement menggunakan `zero_division=1`.
 - `external_no_overlap`: data eksternal yang identik dihapus dari training.
 - `grouped_holdout`: split 80:20 berdasarkan requirement. Ini protokol utama yang
   mencegah token dari requirement yang sama masuk ke training dan testing.
+- `optimized_grouped_holdout`: memakai split grouped yang sama, tetapi setiap model
+  memperoleh feature engineering dan tuning yang sesuai. SVM juga dijalankan pada
+  split identik sebagai baseline.
 
 Gunakan `paper_external` untuk membandingkan dengan publikasi dan
 `grouped_holdout` untuk kesimpulan utama penelitian.
@@ -73,4 +82,3 @@ models/            Model joblib yang disimpan
 
 Notebook dibangkitkan oleh `scripts/generate_notebooks.py`. Setelah mengubah
 generator, jalankan kembali script tersebut agar file `.ipynb` tetap sinkron.
-

@@ -401,7 +401,333 @@ TRANSFORMER_CELLS = [
 ]
 
 
+SOURCE_REPLICATION_CELLS = [
+    markdown(
+        """
+        # Strict Source-Notebook Classifier Comparison
+
+        Notebook ini mengikuti implementasi repository sumber sedekat mungkin:
+
+        - preprocessing dan label token yang sama;
+        - fitur TF-IDF Word, TF-IDF Sentence + SVD 100, dan one-hot POS;
+        - split token `test_size=0.05, random_state=42` untuk training model;
+        - inferensi berantai `Tag -> Class_Related -> Class_R`;
+        - evaluasi per requirement dengan macro average dan `zero_division=1`.
+
+        Perbedaan yang disengaja hanya classifier dan konfigurasi internalnya.
+        Hasil ini disebut replikasi **notebook repository**, bukan replikasi persis
+        metodologi paper, karena paper menulis split 80:20 dan hyperparameter SVM
+        yang berbeda dari kode repository.
+        """
+    ),
+    code(
+        """
+        %pip install -q "xgboost>=2.0,<4" "nltk>=3.8,<4" "scikit-learn>=1.4,<2"
+        """
+    ),
+    code(
+        """
+        from pathlib import Path
+        import os
+        import sys
+        from google.colab import drive
+
+        drive.mount('/content/drive')
+        PROJECT_DIR = Path('/content/drive/MyDrive/automated-re-rpl')
+        if not (PROJECT_DIR / 'src' / 'automated_re_rpl').exists():
+            raise FileNotFoundError(f'Project tidak ditemukan: {PROJECT_DIR}')
+        sys.path.insert(0, str(PROJECT_DIR / 'src'))
+        os.chdir(PROJECT_DIR)
+        print('PROJECT_DIR =', PROJECT_DIR)
+        """
+    ),
+    code(
+        """
+        from automated_re_rpl.data import ensure_nltk_resources
+        ensure_nltk_resources(download=True)
+        """
+    ),
+    code(
+        """
+        from automated_re_rpl.config import ExperimentConfig
+        from automated_re_rpl.data import load_requirements, preprocess_requirements
+        from automated_re_rpl.experiment import source_notebook_train_split
+
+        config = ExperimentConfig()
+        tokens = preprocess_requirements(load_requirements(config.train_csv))
+        source_train, source_validation = source_notebook_train_split(
+            tokens, random_state=config.random_state
+        )
+        print('All tokens:', len(tokens))
+        print('Source training tokens:', len(source_train))
+        print('Source validation tokens:', len(source_validation))
+        """
+    ),
+    code(
+        """
+        import pandas as pd
+        from automated_re_rpl.experiment import run_experiment
+
+        MODELS = ['logistic_regression', 'random_forest', 'xgboost']
+        outputs = []
+        for model_name in MODELS:
+            print(f'\\n=== {model_name} ===')
+            paths = run_experiment(
+                model_name,
+                'source_notebook_external',
+                config=config,
+                save_models=False,
+            )
+            outputs.append({'model': model_name, **{k: str(v) for k, v in paths.items()}})
+        pd.DataFrame(outputs)
+        """
+    ),
+    markdown("## Aggregate metrics across all 12 requirements"),
+    code(
+        """
+        aggregate = pd.concat(
+            [pd.read_csv(item['aggregate']) for item in outputs], ignore_index=True
+        )
+        display(aggregate[[
+            'model', 'target', 'accuracy', 'precision_macro',
+            'recall_macro', 'f1_macro', 'f1_weighted'
+        ]].sort_values(['target', 'f1_macro'], ascending=[True, False]))
+        """
+    ),
+    markdown("## Per-requirement metrics matching the source evaluation style"),
+    code(
+        """
+        per_problem = pd.concat(
+            [pd.read_csv(item['per_problem']) for item in outputs], ignore_index=True
+        )
+        display(per_problem.sort_values(['model', 'problem_number', 'target']))
+        per_problem.to_csv(
+            config.results_dir / 'source_notebook_per_problem_comparison.csv',
+            index=False,
+        )
+        """
+    ),
+]
+
+
+OPTIMIZATION_CELLS = [
+    markdown(
+        """
+        # Optimized Model-Specific Pipelines
+
+        Notebook ini menguji apakah Logistic Regression, Random Forest, dan XGBoost
+        dapat melampaui SVM setelah setiap model memperoleh representasi yang lebih
+        sesuai.
+
+        Prinsip validitas:
+
+        - holdout dibagi berdasarkan requirement dan tidak dipakai untuk tuning;
+        - hyperparameter dipilih dengan `GroupKFold` hanya pada training set;
+        - macro F1 adalah metrik utama;
+        - SVM baseline dilatih dan diuji pada split grouped yang sama;
+        - hasil notebook 03 tetap menjadi eksperimen classifier-only yang terpisah.
+
+        Optimasi model:
+
+        - Logistic Regression: word + character TF-IDF, sentence bigrams, POS, dan
+          fitur linguistik;
+        - Random Forest: character/sentence TF-IDF yang direduksi menjadi dense SVD;
+        - XGBoost: dense SVD, class-balanced sample weights, dan regularisasi yang
+          dituning.
+        """
+    ),
+    code(
+        """
+        %pip install -q "xgboost>=2.0,<4" "nltk>=3.8,<4" "scipy>=1.10,<2" "scikit-learn>=1.4,<2"
+        """
+    ),
+    code(
+        """
+        from pathlib import Path
+        import os
+        import sys
+        from google.colab import drive
+
+        drive.mount('/content/drive')
+        PROJECT_DIR = Path('/content/drive/MyDrive/automated-re-rpl')
+        if not (PROJECT_DIR / 'src' / 'automated_re_rpl').exists():
+            raise FileNotFoundError(f'Project tidak ditemukan: {PROJECT_DIR}')
+        sys.path.insert(0, str(PROJECT_DIR / 'src'))
+        os.chdir(PROJECT_DIR)
+        print('PROJECT_DIR =', PROJECT_DIR)
+        """
+    ),
+    code(
+        """
+        import torch
+        from automated_re_rpl.data import ensure_nltk_resources
+
+        ensure_nltk_resources(download=True)
+        print('GPU available:', torch.cuda.is_available())
+        print('Catatan: pipeline scikit-learn utama tetap berjalan pada CPU.')
+        """
+    ),
+    markdown("## 1. Locked grouped holdout"),
+    code(
+        """
+        from automated_re_rpl.config import ExperimentConfig
+        from automated_re_rpl.data import load_requirements, preprocess_requirements
+        from automated_re_rpl.experiment import grouped_train_test_split
+        from automated_re_rpl.optimization import add_engineered_features
+
+        config = ExperimentConfig()
+        requirements = load_requirements(config.train_csv)
+        tokens = add_engineered_features(preprocess_requirements(requirements))
+        train_data, test_data = grouped_train_test_split(
+            tokens,
+            test_size=config.test_size,
+            random_state=config.random_state,
+        )
+        print('Train requirements:', train_data['Problem_Number'].nunique())
+        print('Test requirements:', test_data['Problem_Number'].nunique())
+        print('Train tokens:', len(train_data), '| Test tokens:', len(test_data))
+        assert set(train_data['Problem_Number']).isdisjoint(test_data['Problem_Number'])
+        """
+    ),
+    markdown(
+        """
+        ## 2. Unseen-label audit
+
+        `Class_Related` dan `Class_R` masih merupakan klasifikasi nama class secara
+        tertutup. Label test yang tidak ada dalam training secara matematis tidak
+        dapat diprediksi oleh model mana pun.
+        """
+    ),
+    code(
+        """
+        import pandas as pd
+
+        unseen_rows = []
+        for target in ['Tag', 'Class_Related', 'Class_R']:
+            unseen = set(test_data[target]) - set(train_data[target])
+            meaningful = test_data[test_data[target] != 'Other']
+            unseen_tokens = meaningful[meaningful[target].isin(unseen)]
+            unseen_rows.append({
+                'target': target,
+                'unseen_labels': len(unseen),
+                'meaningful_test_tokens': len(meaningful),
+                'unseen_meaningful_tokens': len(unseen_tokens),
+                'unseen_ratio': len(unseen_tokens) / max(1, len(meaningful)),
+            })
+        unseen_audit = pd.DataFrame(unseen_rows)
+        display(unseen_audit)
+        """
+    ),
+    markdown("## 3. SVM baseline on the same split"),
+    code(
+        """
+        from automated_re_rpl.optimization import run_source_svm_grouped_baseline
+
+        OUTPUT_ROOT = config.results_dir / 'optimized_grouped_holdout'
+        svm_metrics = run_source_svm_grouped_baseline(
+            train_data,
+            test_data,
+            config=config,
+            output_root=OUTPUT_ROOT,
+        )
+        display(svm_metrics[['model', 'target', 'accuracy', 'f1_macro', 'f1_weighted']])
+        """
+    ),
+    markdown(
+        """
+        ## 4. Search budget
+
+        Mulai dengan `QUICK_MODE=True` untuk memvalidasi seluruh alur. Setelah tidak
+        ada error, ubah ke `False` untuk eksperimen final. Full mode dapat berjalan
+        lama, terutama XGBoost untuk target relasi.
+        """
+    ),
+    code(
+        """
+        QUICK_MODE = True
+
+        if QUICK_MODE:
+            SEARCH_ITERATIONS = {
+                'logistic_regression': 6,
+                'random_forest': 5,
+                'xgboost': 3,
+            }
+        else:
+            SEARCH_ITERATIONS = {
+                'logistic_regression': 20,
+                'random_forest': 15,
+                'xgboost': 8,
+            }
+        SEARCH_ITERATIONS
+        """
+    ),
+    markdown("## 5. Tune and evaluate the three models"),
+    code(
+        """
+        from automated_re_rpl.optimization import run_optimized_model
+
+        optimized_metrics = [svm_metrics]
+        tuning_summaries = []
+        for model_name in ['logistic_regression', 'random_forest', 'xgboost']:
+            print(f'\\n===== {model_name} =====')
+            aggregate, tuning = run_optimized_model(
+                model_name,
+                train_data,
+                test_data,
+                config=config,
+                output_root=OUTPUT_ROOT,
+                n_iter=SEARCH_ITERATIONS[model_name],
+                save_models=False,
+            )
+            optimized_metrics.append(aggregate)
+            tuning_summaries.append(tuning)
+            display(tuning)
+        """
+    ),
+    markdown("## 6. Final comparison against SVM"),
+    code(
+        """
+        comparison = pd.concat(optimized_metrics, ignore_index=True)
+        comparison['rank'] = comparison.groupby('target')['f1_macro'].rank(
+            method='min', ascending=False
+        )
+        display(
+            comparison[[
+                'target', 'rank', 'model', 'accuracy', 'precision_macro',
+                'recall_macro', 'f1_macro', 'f1_weighted', 'f1_non_other'
+            ]].sort_values(['target', 'rank'])
+        )
+
+        pivot = comparison.pivot_table(
+            index='model', columns='target', values='f1_macro'
+        ).reset_index()
+        display(pivot)
+        comparison.to_csv(OUTPUT_ROOT / 'optimized_comparison.csv', index=False)
+        pd.concat(tuning_summaries, ignore_index=True).to_csv(
+            OUTPUT_ROOT / 'all_tuning_results.csv', index=False
+        )
+        """
+    ),
+    markdown(
+        """
+        ## 7. Decision rule
+
+        Sebuah model hanya dinyatakan lebih unggul pada target tertentu jika macro F1
+        holdout-nya lebih tinggi daripada `source_svm` pada baris target yang sama.
+        Accuracy tidak digunakan sebagai penentu utama karena label `Other` dominan.
+
+        Setelah quick mode selesai, hapus/abaikan hasil quick, ubah `QUICK_MODE=False`,
+        restart runtime, dan jalankan notebook dari awal untuk hasil final.
+        """
+    ),
+]
+
+
 if __name__ == "__main__":
     write_notebook("01_classical_models_colab.ipynb", CLASSICAL_CELLS)
     write_notebook("02_distilbert_colab.ipynb", TRANSFORMER_CELLS)
+    write_notebook(
+        "03_source_notebook_replication_colab.ipynb", SOURCE_REPLICATION_CELLS
+    )
+    write_notebook("04_optimized_models_colab.ipynb", OPTIMIZATION_CELLS)
     print(f"Generated notebooks in {NOTEBOOK_DIR}")

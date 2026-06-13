@@ -1,6 +1,10 @@
 import pandas as pd
 
-from automated_re_rpl.experiment import grouped_train_test_split, remove_external_overlap
+from automated_re_rpl.experiment import (
+    grouped_train_test_split,
+    remove_external_overlap,
+    source_notebook_train_split,
+)
 
 
 def test_grouped_split_keeps_requirements_separate():
@@ -20,3 +24,11 @@ def test_remove_external_overlap():
     filtered = remove_external_overlap(train, test)
     assert filtered["Problem"].tolist() == ["Different text"]
 
+
+def test_source_notebook_split_matches_95_5_token_split():
+    frame = pd.DataFrame(
+        {"Problem_Number": range(100), "Word": [str(i) for i in range(100)]}
+    )
+    train, validation = source_notebook_train_split(frame, random_state=42)
+    assert len(train) == 95
+    assert len(validation) == 5
