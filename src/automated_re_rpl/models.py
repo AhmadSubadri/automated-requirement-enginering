@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import LabelEncoder
+
+from .features import build_preprocessor, extra_features
+
+
+class EncodedXGBClassifier(ClassifierMixin, BaseEstimator):
+    """Allow XGBoost to train on the repository's string target labels."""
+
+    def __init__(
+        self,
+        *,
+        n_estimators: int = 60,
+        max_depth: int = 5,
+        learning_rate: float = 0.1,
+        random_state: int = 42,
+        n_jobs: int = -1,
+    ) -> None:
+        self.n_estimators = n_estimators
+        self.max_depth = max_depth
+        self.learning_rate = learning_rate
+        self.random_state = random_state
+        self.n_jobs = n_jobs
+
+    def fit(self, X: Any, y: Any) -> "EncodedXGBClassifier":
+        try:
+            from xgboost import XGBClassifier
+        except ImportError as exc:
+            raise ImportError(
+                "XGBoost is not installed. Run `pip install -e .[xgboost]`."
+            ) from exc
+
+        self.label_encoder_ = LabelEncoder()
+        encoded_y = self.label_encoder_.fit_transform(np.asarray(y))
+        self.classes_ = self.label_encoder_.classes_
+        self.model_ = XGBClassifier(
+            n_estimators=self.n_estimators,
+            max_depth=self.max_depth,
+            learning_rate=self.learning_rate,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            objective="multi:softprob",
+            eval_metric="mlogloss",
+            tree_method="hist",
+            multi_strategy="multi_output_tree",
+            random_state=self.random_state,
+            n_jobs=self.n_jobs,
+        )
+        self.model_.fit(X, encoded_y)
+        return self
+
+    def predict(self, X: Any) -> np.ndarray:
+        predictions = self.model_.predict(X).astype(int)
+        return self.label_encoder_.inverse_transform(predictions)
+
+
+def build_classifier(model_name: str, *, random_state: int) -> BaseEstimator:
+    if model_name == "logistic_regression":
+        return LogisticRegression(
+            C=1.0,
+            class_weight="balanced",
+            max_iter=3000,
+            random_state=random_state,
+            solver="lbfgs",
+        )
+    if model_name == "random_forest":
+        return RandomForestClassifier(
+            n_estimators=80,
+            class_weight="balanced_subsample",
+            max_features="sqrt",
+            max_depth=30,
+            min_samples_leaf=2,
+            n_jobs=-1,
+            random_state=random_state,
+        )
+    if model_name == "xgboost":
+        return EncodedXGBClassifier(random_state=random_state)
+    raise ValueError(f"Unsupported model: {model_name}")
+
+
+def build_model_pipeline(
+    model_name: str,
+    target: str,
+    *,
+    random_state: int,
+    sentence_svd_components: int,
+) -> Pipeline:
+    return Pipeline(
+        [
+            (
+                "preprocessor",
+                build_preprocessor(
+                    extra_features(target),
+                    sentence_svd_components=sentence_svd_components,
+                ),
+            ),
+            ("classifier", build_classifier(model_name, random_state=random_state)),
+        ]
+    )

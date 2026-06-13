@@ -1,0 +1,76 @@
+# Automated RE RPL
+
+Proyek eksperimen untuk membandingkan model klasifikasi pada ekstraksi komponen
+class diagram dari natural-language requirements. Dataset dan target mengikuti
+paper *Automated Requirements Engineering Framework for Agile Model-Driven
+Development*.
+
+## Model
+
+- Logistic Regression
+- Random Forest
+- XGBoost
+- DistilBERT sebagai eksperimen tambahan untuk target `Tag`
+
+Ketiga model klasik menggunakan feature engineering yang sama:
+
+- TF-IDF kata dengan unigram dan bigram
+- TF-IDF kalimat dan TruncatedSVD
+- One-hot encoding POS
+
+Target diprediksi berurutan: `Tag`, `Class_Related`, lalu `Class_R`.
+
+## Google Colab
+
+1. Upload seluruh folder `automated-re-rpl` ke:
+   `/content/drive/MyDrive/automated-re-rpl`.
+2. Buka [01_classical_models_colab.ipynb](notebooks/01_classical_models_colab.ipynb)
+   di Google Colab untuk eksperimen utama.
+3. Jalankan semua sel dari atas ke bawah.
+4. Buka [02_distilbert_colab.ipynb](notebooks/02_distilbert_colab.ipynb)
+   dan aktifkan GPU hanya untuk eksperimen tambahan DistilBERT.
+
+Hasil disimpan di `results/<protocol>/<model>/` dan dapat diunduh sebagai ZIP dari
+sel terakhir notebook klasik.
+
+## Protokol
+
+- `paper_external`: replikasi comparative evaluation paper. Sebelas dari 12 data
+  test identik dengan data training, sehingga hasil ini tidak boleh dianggap
+  sebagai bukti generalisasi.
+- `external_no_overlap`: data eksternal yang identik dihapus dari training.
+- `grouped_holdout`: split 80:20 berdasarkan requirement. Ini protokol utama yang
+  mencegah token dari requirement yang sama masuk ke training dan testing.
+
+Gunakan `paper_external` untuk membandingkan dengan publikasi dan
+`grouped_holdout` untuk kesimpulan utama penelitian.
+
+## Menjalankan Lokal
+
+```powershell
+python -m pip install -e ".[dev,xgboost]"
+automated-re download-nltk
+automated-re audit
+automated-re run --models logistic_regression random_forest xgboost --protocols paper_external grouped_holdout
+```
+
+Pengujian:
+
+```powershell
+python -m pytest -q
+```
+
+## Struktur
+
+```text
+data/raw/          Dataset asli
+notebooks/         Notebook Google Colab
+src/               Package eksperimen
+tests/             Pengujian otomatis
+results/           Metrik dan prediksi
+models/            Model joblib yang disimpan
+```
+
+Notebook dibangkitkan oleh `scripts/generate_notebooks.py`. Setelah mengubah
+generator, jalankan kembali script tersebut agar file `.ipynb` tetap sinkron.
+
