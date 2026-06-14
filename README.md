@@ -34,6 +34,18 @@ Target diprediksi berurutan: `Tag`, `Class_Related`, lalu `Class_R`.
 6. Untuk eksperimen feature engineering dan hyperparameter tuning per model,
    jalankan [04_optimized_models_colab.ipynb](notebooks/04_optimized_models_colab.ipynb).
 
+### Notebook 04 pada Colab Gratis
+
+Notebook 04 dijalankan satu model per sesi melalui variabel `MODEL_TO_RUN`:
+
+1. `logistic_regression`
+2. `random_forest`
+3. `xgboost`
+
+Setelah satu model selesai, buka/restart sesi lalu ganti `MODEL_TO_RUN`. Checkpoint
+setiap target disimpan di Google Drive. Jika sesi terputus, jalankan ulang model yang
+sama dan target yang telah selesai akan dilewati otomatis.
+
 Hasil disimpan di `results/<protocol>/<model>/` dan dapat diunduh sebagai ZIP dari
 sel terakhir notebook klasik.
 

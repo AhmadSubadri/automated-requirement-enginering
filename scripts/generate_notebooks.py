@@ -515,9 +515,10 @@ OPTIMIZATION_CELLS = [
         """
         # Optimized Model-Specific Pipelines
 
-        Notebook ini menguji apakah Logistic Regression, Random Forest, dan XGBoost
-        dapat melampaui SVM setelah setiap model memperoleh representasi yang lebih
-        sesuai.
+        Versi ini dirancang untuk batas sesi Google Colab gratis. Jalankan **satu
+        model per sesi**. Setiap target langsung disimpan sebagai checkpoint ke
+        Google Drive, sehingga runtime yang terputus dapat dilanjutkan tanpa
+        mengulang target yang sudah selesai.
 
         Prinsip validitas:
 
@@ -623,71 +624,73 @@ OPTIMIZATION_CELLS = [
         """
         from automated_re_rpl.optimization import run_source_svm_grouped_baseline
 
-        OUTPUT_ROOT = config.results_dir / 'optimized_grouped_holdout'
-        svm_metrics = run_source_svm_grouped_baseline(
-            train_data,
-            test_data,
-            config=config,
-            output_root=OUTPUT_ROOT,
-        )
+        OUTPUT_ROOT = config.results_dir / 'optimized_grouped_holdout_free'
+        svm_path = OUTPUT_ROOT / 'source_svm' / 'aggregate_metrics.csv'
+        if svm_path.exists():
+            print('Loading existing SVM baseline:', svm_path)
+            svm_metrics = pd.read_csv(svm_path)
+        else:
+            svm_metrics = run_source_svm_grouped_baseline(
+                train_data,
+                test_data,
+                config=config,
+                output_root=OUTPUT_ROOT,
+            )
         display(svm_metrics[['model', 'target', 'accuracy', 'f1_macro', 'f1_weighted']])
         """
     ),
     markdown(
         """
-        ## 4. Search budget
+        ## 4. Pilih satu model untuk sesi ini
 
-        Mulai dengan `QUICK_MODE=True` untuk memvalidasi seluruh alur. Setelah tidak
-        ada error, ubah ke `False` untuk eksperimen final. Full mode dapat berjalan
-        lama, terutama XGBoost untuk target relasi.
+        Jalankan berurutan pada sesi terpisah: `logistic_regression`,
+        `random_forest`, lalu `xgboost`. Jika sesi terputus, jalankan ulang model
+        yang sama; checkpoint target yang telah selesai akan dilewati otomatis.
         """
     ),
     code(
         """
-        QUICK_MODE = True
+        MODEL_TO_RUN = 'logistic_regression'
+        # Pilihan: logistic_regression, random_forest, xgboost
 
-        if QUICK_MODE:
-            SEARCH_ITERATIONS = {
-                'logistic_regression': 6,
-                'random_forest': 5,
-                'xgboost': 3,
-            }
-        else:
-            SEARCH_ITERATIONS = {
-                'logistic_regression': 20,
-                'random_forest': 15,
-                'xgboost': 8,
-            }
-        SEARCH_ITERATIONS
+        FREE_COLAB_SETTINGS = {
+            'logistic_regression': {'n_iter': 4, 'max_tuning_groups': 40},
+            'random_forest': {'n_iter': 2, 'max_tuning_groups': 30},
+            'xgboost': {'n_iter': 1, 'max_tuning_groups': 24},
+        }
+        FREE_COLAB_SETTINGS[MODEL_TO_RUN]
         """
     ),
-    markdown("## 5. Tune and evaluate the three models"),
+    markdown("## 5. Tune dan evaluasi satu model"),
     code(
         """
         from automated_re_rpl.optimization import run_optimized_model
 
-        optimized_metrics = [svm_metrics]
-        tuning_summaries = []
-        for model_name in ['logistic_regression', 'random_forest', 'xgboost']:
-            print(f'\\n===== {model_name} =====')
-            aggregate, tuning = run_optimized_model(
-                model_name,
-                train_data,
-                test_data,
-                config=config,
-                output_root=OUTPUT_ROOT,
-                n_iter=SEARCH_ITERATIONS[model_name],
-                save_models=False,
-            )
-            optimized_metrics.append(aggregate)
-            tuning_summaries.append(tuning)
-            display(tuning)
+        settings = FREE_COLAB_SETTINGS[MODEL_TO_RUN]
+        print(f'===== {MODEL_TO_RUN} =====')
+        aggregate, tuning = run_optimized_model(
+            MODEL_TO_RUN,
+            train_data,
+            test_data,
+            config=config,
+            output_root=OUTPUT_ROOT,
+            n_iter=settings['n_iter'],
+            save_models=True,
+            cv_splits=2,
+            max_tuning_groups=settings['max_tuning_groups'],
+            resume=True,
+        )
+        display(tuning)
+        display(aggregate)
         """
     ),
     markdown("## 6. Final comparison against SVM"),
     code(
         """
-        comparison = pd.concat(optimized_metrics, ignore_index=True)
+        metric_paths = sorted(OUTPUT_ROOT.glob('*/aggregate_metrics.csv'))
+        comparison = pd.concat(
+            [pd.read_csv(path) for path in metric_paths], ignore_index=True
+        )
         comparison['rank'] = comparison.groupby('target')['f1_macro'].rank(
             method='min', ascending=False
         )
@@ -703,9 +706,7 @@ OPTIMIZATION_CELLS = [
         ).reset_index()
         display(pivot)
         comparison.to_csv(OUTPUT_ROOT / 'optimized_comparison.csv', index=False)
-        pd.concat(tuning_summaries, ignore_index=True).to_csv(
-            OUTPUT_ROOT / 'all_tuning_results.csv', index=False
-        )
+        print('Completed model folders:', [path.parent.name for path in metric_paths])
         """
     ),
     markdown(
@@ -716,8 +717,9 @@ OPTIMIZATION_CELLS = [
         holdout-nya lebih tinggi daripada `source_svm` pada baris target yang sama.
         Accuracy tidak digunakan sebagai penentu utama karena label `Other` dominan.
 
-        Setelah quick mode selesai, hapus/abaikan hasil quick, ubah `QUICK_MODE=False`,
-        restart runtime, dan jalankan notebook dari awal untuk hasil final.
+        Tabel akhir akan lengkap setelah notebook dijalankan tiga kali dengan nilai
+        `MODEL_TO_RUN` yang berbeda. Jangan menghapus checkpoint `.joblib` sampai
+        ketiga model selesai.
         """
     ),
 ]
