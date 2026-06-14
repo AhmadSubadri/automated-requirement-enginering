@@ -54,7 +54,10 @@ class EncodedXGBClassifier(ClassifierMixin, BaseEstimator):
         self.label_encoder_ = LabelEncoder()
         encoded_y = self.label_encoder_.fit_transform(np.asarray(y))
         self.classes_ = self.label_encoder_.classes_
-        self.model_ = XGBClassifier(
+        if len(self.classes_) < 2:
+            raise ValueError("XGBoost requires at least two target classes.")
+
+        model_params = dict(
             n_estimators=self.n_estimators,
             max_depth=self.max_depth,
             learning_rate=self.learning_rate,
@@ -63,13 +66,22 @@ class EncodedXGBClassifier(ClassifierMixin, BaseEstimator):
             colsample_bytree=self.colsample_bytree,
             reg_alpha=self.reg_alpha,
             reg_lambda=self.reg_lambda,
-            objective="multi:softprob",
-            eval_metric="mlogloss",
             tree_method="hist",
-            multi_strategy="multi_output_tree",
             random_state=self.random_state,
             n_jobs=self.n_jobs,
         )
+        if len(self.classes_) == 2:
+            model_params.update(
+                objective="binary:logistic",
+                eval_metric="logloss",
+            )
+        else:
+            model_params.update(
+                objective="multi:softprob",
+                eval_metric="mlogloss",
+                multi_strategy="multi_output_tree",
+            )
+        self.model_ = XGBClassifier(**model_params)
         sample_weight = (
             compute_sample_weight(class_weight="balanced", y=encoded_y)
             if self.balance_classes

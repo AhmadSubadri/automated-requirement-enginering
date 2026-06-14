@@ -725,6 +725,202 @@ OPTIMIZATION_CELLS = [
 ]
 
 
+PAIRWISE_CELLS = [
+    markdown(
+        """
+        # Pairwise Relation Classification
+
+        Eksperimen ini memperbaiki formulasi target relasi. Model tidak lagi
+        memprediksi nama class global. Sebaliknya, model menerima kandidat pasangan
+        dari requirement baru dan memprediksi `Related` atau `Not Related`.
+
+        Dua task:
+
+        - `Class_Attribute`: apakah attribute dimiliki class kandidat?
+        - `Class_Class`: apakah dua class kandidat memiliki relationship?
+
+        Ini mengatasi unseen labels karena nama class baru menjadi input, bukan
+        target. Evaluasi ini menggunakan **gold candidates** dari anotasi untuk
+        mengisolasi kualitas relation classifier. Karena formulasi target berubah,
+        hasilnya merupakan eksperimen pengembangan dan tidak boleh dibandingkan
+        langsung dengan angka multiclass relasi paper.
+        """
+    ),
+    code(
+        """
+        %pip install -q "xgboost>=2.0,<4" "nltk>=3.8,<4" "scipy>=1.10,<2" "scikit-learn>=1.4,<2"
+        """
+    ),
+    code(
+        """
+        from pathlib import Path
+        import os
+        import sys
+        from google.colab import drive
+
+        drive.mount('/content/drive')
+        PROJECT_DIR = Path('/content/drive/MyDrive/automated-re-rpl')
+        if not (PROJECT_DIR / 'src' / 'automated_re_rpl').exists():
+            raise FileNotFoundError(f'Project tidak ditemukan: {PROJECT_DIR}')
+        sys.path.insert(0, str(PROJECT_DIR / 'src'))
+        os.chdir(PROJECT_DIR)
+        print('PROJECT_DIR =', PROJECT_DIR)
+        """
+    ),
+    code(
+        """
+        from automated_re_rpl.data import ensure_nltk_resources
+        ensure_nltk_resources(download=True)
+        """
+    ),
+    markdown("## 1. Build pairwise datasets"),
+    code(
+        """
+        import numpy as np
+        import pandas as pd
+        from sklearn.model_selection import GroupShuffleSplit
+
+        from automated_re_rpl.config import ExperimentConfig
+        from automated_re_rpl.data import load_requirements
+        from automated_re_rpl.pairwise import (
+            build_pairwise_datasets,
+            pairwise_grouped_split,
+        )
+
+        config = ExperimentConfig()
+        requirements = load_requirements(config.train_csv)
+        class_attribute, class_class, dataset_audit = build_pairwise_datasets(requirements)
+
+        problem_numbers = np.arange(1, len(requirements) + 1)
+        splitter = GroupShuffleSplit(
+            n_splits=1,
+            test_size=config.test_size,
+            random_state=config.random_state,
+        )
+        train_idx, test_idx = next(
+            splitter.split(problem_numbers, groups=problem_numbers)
+        )
+        test_problem_numbers = set(problem_numbers[test_idx].tolist())
+
+        ca_train, ca_test = pairwise_grouped_split(
+            class_attribute, test_problem_numbers
+        )
+        cc_train, cc_test = pairwise_grouped_split(
+            class_class, test_problem_numbers
+        )
+
+        print('Train requirements:', len(set(problem_numbers) - test_problem_numbers))
+        print('Test requirements:', len(test_problem_numbers))
+        print('Class-Attribute pairs:', len(ca_train), '/', len(ca_test))
+        print('Class-Class pairs:', len(cc_train), '/', len(cc_test))
+        display(dataset_audit.describe())
+        """
+    ),
+    markdown("## 2. Dataset quality and class balance"),
+    code(
+        """
+        balance = pd.DataFrame([
+            {
+                'task': 'Class_Attribute',
+                'train_pairs': len(ca_train),
+                'test_pairs': len(ca_test),
+                'train_positive_ratio': ca_train['Label'].mean(),
+                'test_positive_ratio': ca_test['Label'].mean(),
+            },
+            {
+                'task': 'Class_Class',
+                'train_pairs': len(cc_train),
+                'test_pairs': len(cc_test),
+                'train_positive_ratio': cc_train['Label'].mean(),
+                'test_positive_ratio': cc_test['Label'].mean(),
+            },
+        ])
+        display(balance)
+        print(
+            'Uncovered annotated class relationships:',
+            int(dataset_audit['Uncovered_Class_Relationships'].sum()),
+        )
+        """
+    ),
+    markdown(
+        """
+        ## 3. Pilih satu model per sesi
+
+        Jalankan `source_svm` terlebih dahulu sebagai baseline, lalu tiga model pada
+        sesi terpisah. Checkpoint setiap task disimpan otomatis di Google Drive.
+        """
+    ),
+    code(
+        """
+        MODEL_TO_RUN = 'source_svm'
+        # Pilihan: source_svm, logistic_regression, random_forest, xgboost
+
+        OUTPUT_ROOT = config.results_dir / 'pairwise_grouped_holdout'
+        """
+    ),
+    markdown("## 4. Train/evaluate selected model"),
+    code(
+        """
+        from automated_re_rpl.pairwise import run_pairwise_experiment
+
+        task_results = []
+        for task_name, train_pairs, test_pairs in [
+            ('Class_Attribute', ca_train, ca_test),
+            ('Class_Class', cc_train, cc_test),
+        ]:
+            print(f'\\n=== {MODEL_TO_RUN} / {task_name} ===')
+            result = run_pairwise_experiment(
+                MODEL_TO_RUN,
+                task_name,
+                train_pairs,
+                test_pairs,
+                OUTPUT_ROOT,
+                random_state=config.random_state,
+                resume=True,
+            )
+            task_results.append(result)
+            display(result)
+        """
+    ),
+    markdown("## 5. Final comparison"),
+    code(
+        """
+        import json
+
+        rows = []
+        for metrics_path in OUTPUT_ROOT.glob('*/*/metrics.json'):
+            rows.append(json.loads(metrics_path.read_text(encoding='utf-8')))
+
+        comparison = pd.DataFrame(rows)
+        comparison['rank_positive_f1'] = comparison.groupby('task')['f1_positive'].rank(
+            method='min', ascending=False
+        )
+        display(
+            comparison.sort_values(['task', 'rank_positive_f1'])[[
+                'task', 'rank_positive_f1', 'model', 'accuracy',
+                'precision_positive', 'recall_positive', 'f1_positive', 'f1_macro',
+                'training_seconds'
+            ]]
+        )
+        comparison.to_csv(OUTPUT_ROOT / 'pairwise_comparison.csv', index=False)
+        """
+    ),
+    markdown(
+        """
+        ## 6. Interpretation rule
+
+        Gunakan `f1_positive` sebagai metrik utama karena kelas positif adalah relasi
+        yang ingin ditemukan. Macro F1 menjadi metrik pendamping. Accuracy saja dapat
+        menyesatkan ketika kandidat negatif lebih banyak.
+
+        Tabel akhir lengkap setelah notebook dijalankan empat kali dengan
+        `MODEL_TO_RUN` berbeda. Restart sesi tidak menghapus hasil karena seluruh
+        checkpoint berada di Google Drive.
+        """
+    ),
+]
+
+
 if __name__ == "__main__":
     write_notebook("01_classical_models_colab.ipynb", CLASSICAL_CELLS)
     write_notebook("02_distilbert_colab.ipynb", TRANSFORMER_CELLS)
@@ -732,4 +928,5 @@ if __name__ == "__main__":
         "03_source_notebook_replication_colab.ipynb", SOURCE_REPLICATION_CELLS
     )
     write_notebook("04_optimized_models_colab.ipynb", OPTIMIZATION_CELLS)
+    write_notebook("05_pairwise_relations_colab.ipynb", PAIRWISE_CELLS)
     print(f"Generated notebooks in {NOTEBOOK_DIR}")

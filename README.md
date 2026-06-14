@@ -33,6 +33,8 @@ Target diprediksi berurutan: `Tag`, `Class_Related`, lalu `Class_R`.
    [03_source_notebook_replication_colab.ipynb](notebooks/03_source_notebook_replication_colab.ipynb).
 6. Untuk eksperimen feature engineering dan hyperparameter tuning per model,
    jalankan [04_optimized_models_colab.ipynb](notebooks/04_optimized_models_colab.ipynb).
+7. Untuk formulasi relasi `Related/Not Related` yang mendukung class baru, jalankan
+   [05_pairwise_relations_colab.ipynb](notebooks/05_pairwise_relations_colab.ipynb).
 
 ### Notebook 04 pada Colab Gratis
 
@@ -45,6 +47,17 @@ Notebook 04 dijalankan satu model per sesi melalui variabel `MODEL_TO_RUN`:
 Setelah satu model selesai, buka/restart sesi lalu ganti `MODEL_TO_RUN`. Checkpoint
 setiap target disimpan di Google Drive. Jika sesi terputus, jalankan ulang model yang
 sama dan target yang telah selesai akan dilewati otomatis.
+
+### Notebook 05 pada Colab Gratis
+
+Notebook 05 juga dijalankan satu model per sesi. Urutannya adalah `source_svm`,
+`logistic_regression`, `random_forest`, lalu `xgboost`. Setiap model mengevaluasi
+task `Class_Attribute` dan `Class_Class`; hasilnya disimpan di
+`results/pairwise_grouped_holdout/<model>/`.
+
+SVM pada notebook 05 adalah baseline untuk formulasi pairwise yang sama. Angkanya
+tidak boleh dibandingkan langsung dengan skor relasi multiclass pada paper karena
+target prediksi telah berubah menjadi `Related/Not Related`.
 
 Hasil disimpan di `results/<protocol>/<model>/` dan dapat diunduh sebagai ZIP dari
 sel terakhir notebook klasik.
@@ -62,6 +75,8 @@ sel terakhir notebook klasik.
 - `optimized_grouped_holdout`: memakai split grouped yang sama, tetapi setiap model
   memperoleh feature engineering dan tuning yang sesuai. SVM juga dijalankan pada
   split identik sebagai baseline.
+- `pairwise_grouped_holdout`: memprediksi status relasi untuk pasangan kandidat
+  class-attribute dan class-class pada requirement yang benar-benar terpisah.
 
 Gunakan `paper_external` untuk membandingkan dengan publikasi dan
 `grouped_holdout` untuk kesimpulan utama penelitian.
