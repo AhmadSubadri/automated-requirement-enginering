@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 import re
+import string
 import time
 from functools import lru_cache
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 
 import joblib
+import nltk
 import numpy as np
 import pandas as pd
 from nltk.stem import WordNetLemmatizer
@@ -26,7 +28,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
-from .data import ensure_nltk_resources
+from .data import ensure_nltk_resources, get_wordnet_pos
 from .models import EncodedXGBClassifier
 
 
@@ -256,6 +258,171 @@ def pairwise_grouped_split(
         data.loc[~test_mask].reset_index(drop=True),
         data.loc[test_mask].reset_index(drop=True),
     )
+
+
+def preprocess_unlabeled_requirement(problem: str) -> pd.DataFrame:
+    """Create token features for Tag inference on a new requirement."""
+    ensure_nltk_resources()
+    lemmatizer = WordNetLemmatizer()
+    rows: list[dict[str, object]] = []
+    for sentence_number, sentence in enumerate(nltk.sent_tokenize(problem), start=1):
+        words = [
+            word
+            for word in nltk.word_tokenize(sentence)
+            if word not in string.punctuation
+        ]
+        pos_tags = nltk.pos_tag(words)
+        lemmas = [
+            lemmatizer.lemmatize(word.lower(), pos=get_wordnet_pos(pos))
+            for word, pos in pos_tags
+        ]
+        normalized_sentence = " ".join(lemmas)
+        for lemma, (_, pos) in zip(lemmas, pos_tags):
+            rows.append(
+                {
+                    "Problem_Number": 1,
+                    "Sentence_Number": sentence_number,
+                    "Problem": problem,
+                    "Sentence": normalized_sentence,
+                    "Word": lemma,
+                    "POS": pos,
+                }
+            )
+    frame = pd.DataFrame(rows)
+    if frame.empty:
+        raise ValueError("Requirement text did not produce any tokens.")
+
+    from .optimization import add_engineered_features
+
+    return add_engineered_features(frame)
+
+
+def extract_candidates_with_tag_model(
+    problem: str, tag_model: object
+) -> tuple[list[str], list[str], pd.DataFrame]:
+    """Predict single-token class and attribute candidates for a new requirement."""
+    tokens = preprocess_unlabeled_requirement(problem)
+    tokens["Predicted_Tag"] = tag_model.predict(tokens)
+    classes = list(
+        dict.fromkeys(tokens.loc[tokens["Predicted_Tag"].eq("Class"), "Word"])
+    )
+    attributes = list(
+        dict.fromkeys(tokens.loc[tokens["Predicted_Tag"].eq("Attribute"), "Word"])
+    )
+    return classes, attributes, tokens
+
+
+def build_requirement_pair_candidates(
+    problem: str,
+    classes: list[str],
+    attributes: list[str],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Build inference candidates from supplied or automatically extracted entities."""
+    ensure_nltk_resources()
+    lemmatizer = WordNetLemmatizer()
+    normalized_classes = list(
+        dict.fromkeys(
+            value
+            for value in (
+                normalize_entity(item, lemmatizer) for item in classes
+            )
+            if value
+        )
+    )
+    normalized_attributes = list(
+        dict.fromkeys(
+            value
+            for value in (
+                normalize_entity(item, lemmatizer) for item in attributes
+            )
+            if value
+        )
+    )
+    attribute_rows = [
+        {
+            "Problem_Number": 1,
+            "Task": "Class_Attribute",
+            **_pair_features(problem, class_name, attribute),
+        }
+        for class_name, attribute in product(
+            normalized_classes, normalized_attributes
+        )
+    ]
+    class_rows = [
+        {
+            "Problem_Number": 1,
+            "Task": "Class_Class",
+            **_pair_features(problem, left_class, right_class),
+        }
+        for left_class, right_class in combinations(sorted(normalized_classes), 2)
+    ]
+    return pd.DataFrame(attribute_rows), pd.DataFrame(class_rows)
+
+
+def predict_requirement_relations(
+    problem: str,
+    classes: list[str],
+    attributes: list[str],
+    class_attribute_model: object,
+    class_class_model: object,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Predict related pairs for one requirement."""
+    attribute_pairs, class_pairs = build_requirement_pair_candidates(
+        problem, classes, attributes
+    )
+    if not attribute_pairs.empty:
+        attribute_pairs["Prediction"] = class_attribute_model.predict(
+            attribute_pairs
+        )
+    else:
+        attribute_pairs["Prediction"] = pd.Series(dtype=int)
+    if not class_pairs.empty:
+        class_pairs["Prediction"] = class_class_model.predict(class_pairs)
+    else:
+        class_pairs["Prediction"] = pd.Series(dtype=int)
+    return attribute_pairs, class_pairs
+
+
+def class_diagram_plantuml(
+    classes: list[str],
+    attribute_predictions: pd.DataFrame,
+    class_predictions: pd.DataFrame,
+) -> str:
+    """Render positive pair predictions as editable PlantUML source."""
+    lemmatizer = WordNetLemmatizer()
+    normalized_classes = list(
+        dict.fromkeys(
+            normalize_entity(item, lemmatizer)
+            for item in classes
+            if str(item).strip()
+        )
+    )
+
+    def identifier(value: str) -> str:
+        cleaned = re.sub(r"[^A-Za-z0-9_]", "_", value)
+        return f"C_{cleaned}" if cleaned[:1].isdigit() else cleaned
+
+    attributes_by_class = {class_name: [] for class_name in normalized_classes}
+    if not attribute_predictions.empty:
+        for row in attribute_predictions.loc[
+            attribute_predictions["Prediction"].eq(1)
+        ].itertuples():
+            attributes_by_class.setdefault(row.Left, []).append(row.Right)
+
+    lines = ["@startuml", "skinparam classAttributeIconSize 0"]
+    for class_name in normalized_classes:
+        class_id = identifier(class_name)
+        lines.append(f'class "{class_name}" as {class_id} {{')
+        for attribute in dict.fromkeys(attributes_by_class.get(class_name, [])):
+            lines.append(f"  + {attribute}")
+        lines.append("}")
+    if not class_predictions.empty:
+        for row in class_predictions.loc[
+            class_predictions["Prediction"].eq(1)
+        ].itertuples():
+            lines.append(f"{identifier(row.Left)} -- {identifier(row.Right)}")
+    lines.append("@enduml")
+    return "\n".join(lines)
 
 
 def build_sparse_pair_preprocessor() -> ColumnTransformer:

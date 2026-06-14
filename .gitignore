@@ -7,3 +7,4 @@ models/*.joblib
 results/*
 !results/.gitkeep
 data/processed/
+paper/*

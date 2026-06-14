@@ -748,7 +748,7 @@ PAIRWISE_CELLS = [
     ),
     code(
         """
-        %pip install -q "xgboost>=2.0,<4" "nltk>=3.8,<4" "scipy>=1.10,<2" "scikit-learn>=1.4,<2"
+        %pip install -q "xgboost>=2.0,<4" "nltk>=3.8,<4" "scipy>=1.10,<2" "scikit-learn==1.6.1"
         """
     ),
     code(
@@ -916,6 +916,476 @@ PAIRWISE_CELLS = [
         Tabel akhir lengkap setelah notebook dijalankan empat kali dengan
         `MODEL_TO_RUN` berbeda. Restart sesi tidak menghapus hasil karena seluruh
         checkpoint berada di Google Drive.
+        """
+    ),
+    markdown(
+        """
+        ## 7. Uji coba pada requirement baru
+
+        Bagian ini mendemonstrasikan penggunaan langsung hasil penelitian untuk
+        membentuk elemen diagram class dari requirement baru.
+
+        - Mode `manual` memakai daftar kandidat class/attribute yang ditentukan
+          analis. Ini konsisten dengan evaluasi notebook 05 yang menggunakan gold
+          candidates dan tepat untuk menguji relation classifier.
+        - Mode `automatic` memakai model `Tag` dari notebook 04 untuk membentuk
+          kandidat. Ini merupakan demonstrasi end-to-end eksploratif karena error
+          ekstraksi kandidat akan memengaruhi hasil relasi.
+
+        Model task terbaik berdasarkan grouped holdout dipakai secara default:
+        Random Forest untuk class-attribute dan Logistic Regression untuk
+        class-class.
+        """
+    ),
+    code(
+        """
+        INFERENCE_MODE = 'manual'  # Pilihan: manual, automatic
+
+        NEW_REQUIREMENT = (
+            'An online bookstore manages customers, books, and orders. '
+            'Each customer has a customer id, name, and email. Each book has an '
+            'ISBN, title, and price. An order has an order number and order date. '
+            'A customer places orders, and each order contains one or more books.'
+        )
+
+        # Dipakai pada mode manual. Ganti sesuai hasil analisis requirement baru.
+        MANUAL_CLASSES = ['customer', 'book', 'order']
+        MANUAL_ATTRIBUTES = [
+            'customer id', 'name', 'email', 'isbn', 'title', 'price',
+            'order number', 'order date'
+        ]
+
+        CLASS_ATTRIBUTE_MODEL = 'random_forest'
+        CLASS_CLASS_MODEL = 'logistic_regression'
+        TAG_MODEL_FOR_AUTOMATIC_MODE = 'random_forest'
+        """
+    ),
+    code(
+        """
+        import joblib
+
+        from automated_re_rpl.pairwise import (
+            class_diagram_plantuml,
+            extract_candidates_with_tag_model,
+            predict_requirement_relations,
+        )
+
+        ca_model_path = (
+            OUTPUT_ROOT / CLASS_ATTRIBUTE_MODEL / 'Class_Attribute' / 'model.joblib'
+        )
+        cc_model_path = (
+            OUTPUT_ROOT / CLASS_CLASS_MODEL / 'Class_Class' / 'model.joblib'
+        )
+        baseline_ca_model_path = (
+            OUTPUT_ROOT / 'source_svm' / 'Class_Attribute' / 'model.joblib'
+        )
+        baseline_cc_model_path = (
+            OUTPUT_ROOT / 'source_svm' / 'Class_Class' / 'model.joblib'
+        )
+        for required_path in [
+            ca_model_path, cc_model_path,
+            baseline_ca_model_path, baseline_cc_model_path,
+        ]:
+            if not required_path.exists():
+                raise FileNotFoundError(
+                    f'Model belum tersedia: {required_path}. Jalankan sesi model terkait.'
+                )
+
+        ca_inference_model = joblib.load(ca_model_path)
+        cc_inference_model = joblib.load(cc_model_path)
+        baseline_ca_model = joblib.load(baseline_ca_model_path)
+        baseline_cc_model = joblib.load(baseline_cc_model_path)
+
+        if INFERENCE_MODE == 'automatic':
+            tag_model_path = (
+                config.results_dir / 'optimized_grouped_holdout_free'
+                / TAG_MODEL_FOR_AUTOMATIC_MODE / 'tag_optimized.joblib'
+            )
+            if not tag_model_path.exists():
+                raise FileNotFoundError(
+                    f'Model Tag belum tersedia: {tag_model_path}. '
+                    'Jalankan/download hasil notebook 04 atau gunakan mode manual.'
+                )
+            tag_model = joblib.load(tag_model_path)
+            inferred_classes, inferred_attributes, token_predictions = (
+                extract_candidates_with_tag_model(NEW_REQUIREMENT, tag_model)
+            )
+            display(token_predictions[['Sentence', 'Word', 'POS', 'Predicted_Tag']])
+        elif INFERENCE_MODE == 'manual':
+            inferred_classes = MANUAL_CLASSES
+            inferred_attributes = MANUAL_ATTRIBUTES
+        else:
+            raise ValueError("INFERENCE_MODE harus 'manual' atau 'automatic'.")
+
+        print('Classes:', inferred_classes)
+        print('Attributes:', inferred_attributes)
+
+        ca_predictions, cc_predictions = predict_requirement_relations(
+            NEW_REQUIREMENT,
+            inferred_classes,
+            inferred_attributes,
+            ca_inference_model,
+            cc_inference_model,
+        )
+
+        print('\\nPredicted class-attribute relationships:')
+        display(
+            ca_predictions.loc[ca_predictions['Prediction'].eq(1), [
+                'Left', 'Right', 'Token_Distance', 'Same_Sentence'
+            ]].reset_index(drop=True)
+        )
+        print('\\nPredicted class-class relationships:')
+        display(
+            cc_predictions.loc[cc_predictions['Prediction'].eq(1), [
+                'Left', 'Right', 'Token_Distance', 'Same_Sentence'
+            ]].reset_index(drop=True)
+        )
+        """
+    ),
+    markdown(
+        """
+        ## 8. Tabel publikasi dari grouped holdout
+
+        Bagian ini mengevaluasi model hybrid dan SVM pada requirement test 20%
+        yang tidak digunakan untuk training. Ground truth berasal dari anotasi
+        dataset, sehingga hasil ini merupakan bukti eksperimen utama. Tabel
+        dihasilkan per requirement dan dapat digunakan sebagai padanan fungsi
+        Tabel 4 dan Tabel 5 pada paper rujukan.
+        """
+    ),
+    code(
+        """
+        import nltk
+        from nltk.corpus import stopwords
+
+        from automated_re_rpl.pairwise import pairwise_metrics
+
+        PUBLICATION_OUTPUT = config.results_dir / 'pairwise_holdout_publication'
+        PUBLICATION_OUTPUT.mkdir(parents=True, exist_ok=True)
+
+        holdout_ca = ca_test.copy()
+        holdout_cc = cc_test.copy()
+        publication_model_names = {
+            'Source_SVM': 'source_svm',
+            'Logistic_Regression': 'logistic_regression',
+            'Random_Forest': 'random_forest',
+            'XGBoost': 'xgboost',
+        }
+        for display_name, directory_name in publication_model_names.items():
+            ca_publication_model = joblib.load(
+                OUTPUT_ROOT / directory_name / 'Class_Attribute' / 'model.joblib'
+            )
+            cc_publication_model = joblib.load(
+                OUTPUT_ROOT / directory_name / 'Class_Class' / 'model.joblib'
+            )
+            holdout_ca[display_name] = ca_publication_model.predict(holdout_ca)
+            holdout_cc[display_name] = cc_publication_model.predict(holdout_cc)
+
+        # Hybrid memilih model terbaik berdasarkan grouped holdout untuk tiap task.
+        holdout_ca['Proposed_Hybrid'] = holdout_ca['Random_Forest']
+        holdout_cc['Proposed_Hybrid'] = holdout_cc['Logistic_Regression']
+
+        evaluated_models = [
+            'Source_SVM', 'Logistic_Regression', 'Random_Forest',
+            'XGBoost', 'Proposed_Hybrid',
+        ]
+
+        per_requirement_rows = []
+        for problem_id in sorted(test_problem_numbers):
+            for task_name, frame in [
+                ('Class_Attribute', holdout_ca),
+                ('Class_Class', holdout_cc),
+            ]:
+                subset = frame.loc[frame['Problem_Number'].eq(problem_id)]
+                for model_name in evaluated_models:
+                    per_requirement_rows.append({
+                        'requirement_id': int(problem_id),
+                        'task': task_name,
+                        'model': model_name,
+                        'pairs': len(subset),
+                        **pairwise_metrics(subset['Label'], subset[model_name]),
+                    })
+
+        holdout_per_requirement_metrics = pd.DataFrame(per_requirement_rows)
+        holdout_per_requirement_comparison = holdout_per_requirement_metrics.pivot(
+            index=['requirement_id', 'task', 'pairs'],
+            columns='model',
+            values=[
+                'accuracy', 'precision_positive', 'recall_positive',
+                'f1_positive', 'f1_macro',
+            ],
+        ).reset_index()
+        holdout_per_requirement_comparison.columns = [
+            '_'.join(str(part) for part in column if str(part))
+            if isinstance(column, tuple) else column
+            for column in holdout_per_requirement_comparison.columns
+        ]
+
+        aggregate_rows = []
+        for task_name, frame in [
+            ('Class_Attribute', holdout_ca),
+            ('Class_Class', holdout_cc),
+        ]:
+            for model_name in evaluated_models:
+                aggregate_rows.append({
+                    'task': task_name,
+                    'model': model_name,
+                    'requirements': frame['Problem_Number'].nunique(),
+                    'pairs': len(frame),
+                    **pairwise_metrics(frame['Label'], frame[model_name]),
+                })
+        holdout_aggregate_comparison = pd.DataFrame(aggregate_rows)
+
+        english_stopwords = set(stopwords.words('english'))
+        statistics_rows = []
+        for problem_id in sorted(test_problem_numbers):
+            requirement = requirements.iloc[problem_id - 1]
+            problem_text = str(requirement['Problem'])
+            words = [
+                word.lower()
+                for word in nltk.word_tokenize(problem_text)
+                if any(character.isalnum() for character in word)
+            ]
+            audit = dataset_audit.iloc[problem_id - 1]
+            statistics_rows.append({
+                'requirement_id': int(problem_id),
+                'split': 'test',
+                'annotation_source': 'dataset_ground_truth',
+                'sentences': len(nltk.sent_tokenize(problem_text)),
+                'words': len(words),
+                'unique_words': len(set(words)),
+                'stop_words': sum(word in english_stopwords for word in words),
+                'words_after_stopword_removal': sum(
+                    word not in english_stopwords for word in words
+                ),
+                'classes': int(audit['Class_Count']),
+                'attributes': int(audit['Attribute_Count']),
+                'annotated_relationships': int(
+                    audit['Annotated_Class_Relationships']
+                ),
+                'covered_relationships': int(
+                    audit['Covered_Class_Relationships']
+                ),
+                'requirement_text': problem_text,
+            })
+        holdout_requirement_statistics = pd.DataFrame(statistics_rows)
+
+        display(holdout_aggregate_comparison)
+        display(holdout_per_requirement_comparison)
+        display(holdout_requirement_statistics.drop(columns='requirement_text'))
+
+        holdout_per_requirement_metrics.to_csv(
+            PUBLICATION_OUTPUT / 'holdout_per_requirement_metrics.csv', index=False
+        )
+        holdout_per_requirement_comparison.to_csv(
+            PUBLICATION_OUTPUT / 'holdout_per_requirement_comparison.csv',
+            index=False,
+        )
+        holdout_aggregate_comparison.to_csv(
+            PUBLICATION_OUTPUT / 'holdout_aggregate_comparison.csv', index=False
+        )
+        holdout_requirement_statistics.to_csv(
+            PUBLICATION_OUTPUT / 'holdout_requirement_statistics.csv', index=False
+        )
+        holdout_ca.to_csv(
+            PUBLICATION_OUTPUT / 'holdout_class_attribute_predictions.csv',
+            index=False,
+        )
+        holdout_cc.to_csv(
+            PUBLICATION_OUTPUT / 'holdout_class_class_predictions.csv', index=False
+        )
+        print('Publication tables saved to:', PUBLICATION_OUTPUT)
+        """
+    ),
+    markdown("## 9. Export hasil uji coba requirement baru dan PlantUML"),
+    code(
+        """
+        CASE_OUTPUT = config.results_dir / 'pairwise_case_study'
+        CASE_OUTPUT.mkdir(parents=True, exist_ok=True)
+
+        ca_predictions.to_csv(
+            CASE_OUTPUT / 'new_requirement_class_attribute_predictions.csv',
+            index=False,
+        )
+        cc_predictions.to_csv(
+            CASE_OUTPUT / 'new_requirement_class_class_predictions.csv',
+            index=False,
+        )
+
+        plantuml_source = class_diagram_plantuml(
+            inferred_classes, ca_predictions, cc_predictions
+        )
+        (CASE_OUTPUT / 'new_requirement_class_diagram.puml').write_text(
+            plantuml_source, encoding='utf-8'
+        )
+        print(plantuml_source)
+        print('\\nSaved to:', CASE_OUTPUT)
+        """
+    ),
+    markdown(
+        """
+        ## 10. Evaluasi studi kasus eksternal beranotasi (opsional)
+
+        Untuk menghasilkan tabel studi kasus seperti evaluasi per requirement pada
+        paper rujukan, isi `CASE_STUDIES` dengan requirement independen yang telah
+        dianotasi dan diverifikasi ahli. Contoh di bawah hanya template ilustratif;
+        jangan digunakan sebagai bukti publikasi sebelum anotasinya divalidasi.
+        """
+    ),
+    code(
+        """
+        CASE_STUDIES = pd.DataFrame([
+            {
+                'System': 'Illustrative Bookstore',
+                'Domain': 'Business',
+                'Problem': NEW_REQUIREMENT,
+                'Class': 'Customer, Book, Order',
+                'Atributes': (
+                    'Customer [Customer ID, Name, Email], '
+                    'Book [ISBN, Title, Price], '
+                    'Order [Order Number, Order Date]'
+                ),
+                'Relationship': 'Customer and Order, Order and Book',
+                'Expert_Validated': False,
+            },
+            {
+                'System': 'Illustrative Clinic Appointment',
+                'Domain': 'Health',
+                'Problem': (
+                    'A clinic manages patients, doctors, and appointments. Each '
+                    'patient has a patient id, name, and phone number. Each doctor '
+                    'has a doctor id, name, and specialty. Each appointment has an '
+                    'appointment id, date, and time. A patient books appointments, '
+                    'and every appointment is assigned to a doctor.'
+                ),
+                'Class': 'Patient, Doctor, Appointment',
+                'Atributes': (
+                    'Patient [Patient ID, Name, Phone Number], '
+                    'Doctor [Doctor ID, Name, Specialty], '
+                    'Appointment [Appointment ID, Date, Time]'
+                ),
+                'Relationship': (
+                    'Patient and Appointment, Doctor and Appointment'
+                ),
+                'Expert_Validated': False,
+            },
+        ])
+
+        # Tambahkan minimal dua requirement independen dan ubah menjadi True hanya
+        # setelah dua ahli/anggota kelompok menyepakati anotasi ground truth.
+        display(CASE_STUDIES)
+        """
+    ),
+    code(
+        """
+        import nltk
+        from nltk.corpus import stopwords
+
+        from automated_re_rpl.pairwise import build_pairwise_datasets, pairwise_metrics
+
+        if not CASE_STUDIES['Expert_Validated'].all():
+            print(
+                'PERINGATAN: ada studi kasus yang belum divalidasi ahli. '
+                'Hasil berikut hanya demonstrasi, bukan bukti publikasi.'
+            )
+
+        study_input = CASE_STUDIES[
+            ['Problem', 'Class', 'Atributes', 'Relationship']
+        ]
+        study_ca, study_cc, study_audit = build_pairwise_datasets(study_input)
+        study_ca['Prediction'] = ca_inference_model.predict(study_ca)
+        study_cc['Prediction'] = cc_inference_model.predict(study_cc)
+        study_ca['SVM_Prediction'] = baseline_ca_model.predict(study_ca)
+        study_cc['SVM_Prediction'] = baseline_cc_model.predict(study_cc)
+
+        evaluation_rows = []
+        for problem_number, case in CASE_STUDIES.reset_index(drop=True).iterrows():
+            problem_id = problem_number + 1
+            for task_name, frame in [
+                ('Class_Attribute', study_ca),
+                ('Class_Class', study_cc),
+            ]:
+                subset = frame.loc[frame['Problem_Number'].eq(problem_id)]
+                for model_name, prediction_column in [
+                    ('Proposed_Hybrid', 'Prediction'),
+                    ('Source_SVM', 'SVM_Prediction'),
+                ]:
+                    evaluation_rows.append({
+                        'system': case['System'],
+                        'domain': case['Domain'],
+                        'expert_validated': bool(case['Expert_Validated']),
+                        'task': task_name,
+                        'model': model_name,
+                        'pairs': len(subset),
+                        **pairwise_metrics(
+                            subset['Label'], subset[prediction_column]
+                        ),
+                    })
+
+        case_study_results = pd.DataFrame(evaluation_rows)
+        display(case_study_results)
+
+        comparison_metrics = [
+            'accuracy', 'precision_positive', 'recall_positive',
+            'f1_positive', 'f1_macro',
+        ]
+        case_study_comparison = case_study_results.pivot(
+            index=['system', 'domain', 'expert_validated', 'task', 'pairs'],
+            columns='model',
+            values=comparison_metrics,
+        ).reset_index()
+        case_study_comparison.columns = [
+            '_'.join(str(part) for part in column if str(part))
+            if isinstance(column, tuple) else column
+            for column in case_study_comparison.columns
+        ]
+        display(case_study_comparison)
+
+        english_stopwords = set(stopwords.words('english'))
+        statistics_rows = []
+        for problem_number, case in CASE_STUDIES.reset_index(drop=True).iterrows():
+            words = [
+                word.lower()
+                for word in nltk.word_tokenize(case['Problem'])
+                if any(character.isalnum() for character in word)
+            ]
+            audit = study_audit.iloc[problem_number]
+            statistics_rows.append({
+                'system': case['System'],
+                'domain': case['Domain'],
+                'expert_validated': bool(case['Expert_Validated']),
+                'sentences': len(nltk.sent_tokenize(case['Problem'])),
+                'words': len(words),
+                'unique_words': len(set(words)),
+                'stop_words': sum(word in english_stopwords for word in words),
+                'words_after_stopword_removal': sum(
+                    word not in english_stopwords for word in words
+                ),
+                'classes': int(audit['Class_Count']),
+                'attributes': int(audit['Attribute_Count']),
+                'annotated_relationships': int(
+                    audit['Annotated_Class_Relationships']
+                ),
+                'covered_relationships': int(audit['Covered_Class_Relationships']),
+            })
+        case_study_statistics = pd.DataFrame(statistics_rows)
+        display(case_study_statistics)
+
+        case_study_results.to_csv(
+            CASE_OUTPUT / 'case_study_metrics.csv', index=False
+        )
+        case_study_comparison.to_csv(
+            CASE_OUTPUT / 'case_study_comparison.csv', index=False
+        )
+        case_study_statistics.to_csv(
+            CASE_OUTPUT / 'case_study_statistics.csv', index=False
+        )
+        study_ca.to_csv(
+            CASE_OUTPUT / 'case_study_class_attribute_predictions.csv', index=False
+        )
+        study_cc.to_csv(
+            CASE_OUTPUT / 'case_study_class_class_predictions.csv', index=False
+        )
         """
     ),
 ]

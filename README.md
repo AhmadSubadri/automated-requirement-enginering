@@ -59,6 +59,32 @@ SVM pada notebook 05 adalah baseline untuk formulasi pairwise yang sama. Angkany
 tidak boleh dibandingkan langsung dengan skor relasi multiclass pada paper karena
 target prediksi telah berubah menjadi `Related/Not Related`.
 
+Setelah empat model tersedia, bagian akhir notebook 05 dapat digunakan untuk:
+
+- menguji requirement baru dengan kandidat manual atau kandidat otomatis dari
+  model `Tag` notebook 04;
+- menghasilkan tabel publikasi dari 21 requirement test grouped holdout melalui
+  `results/pairwise_holdout_publication/`;
+- membandingkan Logistic Regression, Random Forest, XGBoost, konfigurasi hybrid,
+  dan SVM pada requirement serta pasangan kandidat yang sama;
+- mengekspor prediksi relasi dan sumber diagram PlantUML;
+- mengevaluasi studi kasus beranotasi per sistem;
+- membandingkan model hybrid dengan SVM pada kasus yang sama melalui
+  `case_study_comparison.csv`, sebagai padanan fungsi Tabel 4;
+- menghasilkan `case_study_statistics.csv` sebagai padanan fungsi Tabel 5.
+
+Studi kasus hanya boleh dilaporkan sebagai bukti eksperimen jika
+`expert_validated=True` dan requirement-nya independen dari data training.
+Contoh bawaan Bookstore dan Clinic hanya demonstrasi penggunaan kode.
+
+Untuk manuscript, gunakan `holdout_aggregate_comparison.csv`,
+`holdout_per_requirement_comparison.csv`, dan
+`holdout_requirement_statistics.csv` sebagai hasil utama. Ketiganya memakai
+ground truth dataset dan split requirement-level 80:20 (`random_state=42`).
+
+Checkpoint notebook 05 dibuat dengan scikit-learn 1.6.1. Jalankan sel instalasi
+pertama dan restart runtime bila Colab sebelumnya telah memuat versi berbeda.
+
 Hasil disimpan di `results/<protocol>/<model>/` dan dapat diunduh sebagai ZIP dari
 sel terakhir notebook klasik.
 
@@ -109,3 +135,16 @@ models/            Model joblib yang disimpan
 
 Notebook dibangkitkan oleh `scripts/generate_notebooks.py`. Setelah mengubah
 generator, jalankan kembali script tersebut agar file `.ipynb` tetap sinkron.
+
+## Manuskrip
+
+Draf artikel jurnal dan paket tabel publikasi tersedia di
+[paper/MANUSCRIPT.md](paper/MANUSCRIPT.md), versi Indonesia di
+[paper/MANUSCRIPT_ID.md](paper/MANUSCRIPT_ID.md), dan petunjuk paket pada
+[paper/README.md](paper/README.md).
+Artefak CSV, JSON, split manifest, dan workbook Excel dapat dibangun ulang dengan:
+
+```powershell
+$env:PYTHONPATH = "src"
+python scripts/build_publication_artifacts.py
+```
